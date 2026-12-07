@@ -1,0 +1,5 @@
+{
+  "name": "@nexabase/types",
+  "version": "0.0.1",
+  "main":"./src/index.ts"
+}
