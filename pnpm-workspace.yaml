@@ -3,6 +3,8 @@ packages:
   - "packages/*"
 allowBuilds:
   '@parcel/watcher': true
+  bcrypt: true
+  esbuild: true
 minimumReleaseAgeExclude:
   - '@next/env@16.5.1'
   - '@next/eslint-plugin-next@16.5.1'
