@@ -1,12 +1,11 @@
 import {
   ConflictException,
-  HttpExceptionOptions,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import e, { Response } from 'express';
+import { Response } from 'express';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import slugify from 'slugify';
@@ -16,7 +15,6 @@ import { DrizzleService } from '../db/drizzle.service';
 import { users, organizations, orgMembers } from '../db/schema';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
-import { last } from 'rxjs';
 import { JwtPayload } from '@nexabase/types';
 
 @Injectable()
@@ -152,5 +150,163 @@ export class AuthService {
     }
   }
 
-  
+  // OAuth upsert helpers
+  async handleOAuthUser(profile: {
+    email: string;
+    name: string;
+    avatarUrl: string | null;
+  }) {
+    let [user] = await this.drizzle.db
+      .select()
+      .from(users)
+      .where(eq(users.email, profile.email))
+      .limit(1);
+
+    if (!user) {
+      const [newUser] = await this.drizzle.db
+        .insert(users)
+        .values({
+          email: profile.email,
+          name: profile.name,
+          avatarUrl: profile.avatarUrl,
+        })
+        .returning();
+
+      user = newUser;
+
+      const [org] = await this.drizzle.db
+        .insert(organizations)
+        .values({
+          name: `${profile.name}'s Org`,
+          slug: this.generateOrgSlug(profile.name),
+        })
+        .returning();
+
+      await this.drizzle.db.insert(orgMembers).values({
+        orgId: org.id,
+        userId: user.id,
+        role: 'admin',
+      });
+    }
+    return this.signTokens(user.id, user.email);
+  }
+
+  getGoogleAuthUrl() {
+    const clientId = this.configService.get<string>('GOOGLE_CLIENT_ID');
+    const callbackUrl = this.configService.get<string>('GOOGLE_CALLBACK_URL');
+
+    if (!clientId || !callbackUrl) {
+      throw new Error('Google OAuth environment variables are missing');
+    }
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: callbackUrl,
+      response_type: 'code',
+      scope: 'openid email profile',
+      access_type: 'offline',
+    });
+
+    return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  }
+
+  async handleGoogleCallback(code: string) {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: this.configService.get<string>('GOOGLE_CLIENT_ID')!,
+        client_secret: this.configService.get<string>('GOOGLE_CLIENT_SECRET')!,
+        redirect_uri: this.configService.get<string>('GOOGLE_CALLBACK_URL')!,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenData = (await tokenRes.json()) as { access_token: string };
+
+    const profileRes = await fetch(
+      'https://www.googleapis.com/oauth2/v3/userinfo',
+      {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      },
+    );
+
+    const profile = (await profileRes.json()) as {
+      email: string;
+      name: string;
+      picture: string;
+    };
+
+    return this.handleOAuthUser({
+      email: profile.email,
+      name: profile.name,
+      avatarUrl: profile.picture,
+    });
+  }
+
+  getGithubAuthUrl() {
+    const params = new URLSearchParams({
+      client_id: this.configService.get<string>('GITHUB_CLIENT_ID')!,
+      redirect_uri: this.configService.get<string>('GITHUB_CALLBACK_URL')!,
+      scope: 'read:user user:email',
+    });
+    return `https://github.com/login/oauth/authorize?${params.toString()}`;
+  }
+
+  async handleGithubCallback(code: string) {
+    const tokenRes = await fetch(
+      'https://github.com/login/oauth/access_token',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          client_id: this.configService.get<string>('GITHUB_CLIENT_ID')!,
+          client_secret: this.configService.get<string>(
+            'GITHUB_CLIENT_SECRET',
+          )!,
+          redirect_uri: this.configService.get<string>('GITHUB_CALLBACK_URL'),
+        }),
+      },
+    );
+
+    const tokenData = (await tokenRes.json()) as { access_token: string };
+
+    const profileRes = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        Accept: 'application/vnd.github+json',
+      },
+    });
+    const profile = (await profileRes.json()) as {
+      email: string | null;
+      name: string | null;
+      login: string;
+      avatar_url: string | null;
+    };
+
+    let email = profile.email;
+    if (!email) {
+      const emailRes = await fetch('https://api.github.com/user/emails', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          Accept: 'application/vmd.github+json',
+        },
+      });
+      const emails = (await emailRes.json()) as {
+        email: string;
+        primary: boolean;
+        verified: boolean;
+      }[];
+      email = emails.find((e) => e.primary && e.verified)?.email ?? null;
+    }
+
+    return this.handleOAuthUser({
+      email: email!,
+      name: profile.name ?? profile.login,
+      avatarUrl: profile.avatar_url ?? null,
+    });
+  }
 }
