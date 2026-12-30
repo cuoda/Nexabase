@@ -1,0 +1,47 @@
+
+@baseUrl = http://localhost:3000/api
+@accessToken =
+@refreshToken =
+
+### 1. Register
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Test User",
+  "email": "test@example.com",
+  "password": "Test@123456"
+}
+
+### 2. Login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "test@example.com",
+  "password": "Test@123456"
+}
+
+### 3. Get Current User (Me)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{accessToken}}
+
+### 4. Refresh Tokens
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+Cookie: refreshToken={{refreshToken}}
+
+### 5. Logout
+POST {{baseUrl}}/auth/logout
+
+### 6. Google OAuth Login
+GET {{baseUrl}}/auth/google
+
+### 7. Google OAuth Callback
+GET {{baseUrl}}/auth/google/callback?code=YOUR_GOOGLE_AUTH_CODE
+
+### 8. GitHub OAuth Login
+GET {{baseUrl}}/auth/github
+
+### 9. GitHub OAuth Callback
+GET {{baseUrl}}/auth/github/callback?code=YOUR_GITHUB_AUTH_CODE

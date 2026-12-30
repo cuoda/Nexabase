@@ -19,7 +19,7 @@ async function bootstrap() {
 
   app.enableCors({
     origin: process.env.WEB_URL ?? 'http://localhost:3000',
-    Credentials: true,
+    credentials: true,
   });
 
   const port = process.env.PORT || 5000;
